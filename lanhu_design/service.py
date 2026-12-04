@@ -463,7 +463,12 @@ class DesignService:
             return result
 
     async def export(self, snapshot_id: str, asset_ids: list[str] | None = None,
-                     kind: str = "exported_asset", target_dpr: float = 2, format_preference: str = "original") -> dict:
+                     kind: str = "exported_asset", target_dpr: float = 2, format_preference: str = "original",
+                     size_mode: str = "original") -> dict:
+        if size_mode not in ("original", "annotated"):
+            raise DesignError("InvalidSizeMode", "Select original or annotated for size_mode.")
+        if size_mode == "annotated" and format_preference == "prefer_svg":
+            raise DesignError("IncompatibleExportOptions", "Annotated export requires a static PNG source.")
         snapshot = self.load(snapshot_id)
         if not snapshot.get("coordinate_mapping", {}).get("verified", True):
             raise DesignError(
@@ -486,11 +491,15 @@ class DesignService:
             selected = select_variants(selected, format_preference)
         except VariantSelectionError as exc:
             raise DesignError(exc.code, str(exc)) from exc
-        bundle_id = _digest({"ids": sorted(a["asset_id"] for a in selected), "dpr": target_dpr,
-                             "format_preference": format_preference})[:32]
+        bundle_key = {"ids": sorted(a["asset_id"] for a in selected), "dpr": target_dpr,
+                      "format_preference": format_preference}
+        if size_mode == "annotated":
+            bundle_key["size_mode"] = size_mode
+        bundle_id = _digest(bundle_key)[:32]
         directory = self._snapshot_dir(snapshot_id) / "exports" / bundle_id
         async with self._lock:
-            manifest = await download_assets(selected, directory, fetch=self.fetch_bytes, target_dpr=target_dpr)
+            manifest = await download_assets(selected, directory, fetch=self.fetch_bytes,
+                                             target_dpr=target_dpr, size_mode=size_mode)
             by_id = {a["asset_id"]: a for a in selected}
             verified = []
             for asset in manifest["assets"]:

@@ -304,6 +304,27 @@ def _atomic_write(path: Path, data: bytes) -> None:
             os.unlink(name)
 
 
+def _resize_to_annotation(data: bytes, size: tuple[int, int]) -> bytes:
+    with _open_raster(data) as image:
+        if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:
+            raise _AssetError("unsupported_annotation_source", "Annotated export requires a static PNG source")
+        if image.size == size:
+            return data
+        output = io.BytesIO()
+        image.convert("RGBA").resize(size, Image.Resampling.LANCZOS).save(output, format="PNG")
+        return output.getvalue()
+
+
+def _annotation_size(asset: dict) -> tuple[int, int]:
+    size = asset.get("source_size")
+    if asset.get("kind") != "exported_asset" or not isinstance(size, dict):
+        raise _AssetError("invalid_annotation_size", "Asset has no explicit slice size")
+    width, height = size.get("width"), size.get("height")
+    if any(type(edge) not in (int, float) or not 1 <= edge <= MAX_IMAGE_PIXELS or edge != int(edge)
+           for edge in (width, height)) or width * height > MAX_IMAGE_PIXELS:
+        raise _AssetError("invalid_annotation_size", "Slice size must be positive whole pixels within the pixel limit")
+    return int(width), int(height)
+
 def _density(metadata: dict, bounds: Any, target_dpr: float) -> dict:
     if metadata["is_vector"]:
         return {"effective_density": None, "resolution_limited": False}
@@ -323,6 +344,7 @@ async def download_assets(
     fetch: Callable[[str], Awaitable[bytes]],
     target_dpr: float = 2,
     concurrency: int = 4,
+    size_mode: str = "original",
 ) -> dict:
     """Download original bytes and atomically publish a verifiable local manifest.
 
@@ -332,6 +354,8 @@ async def download_assets(
     """
     if not isinstance(assets, list) or len(assets) > 2000:
         raise ValueError("assets must be a list containing at most 2000 items")
+    if size_mode not in ("original", "annotated"):
+        raise ValueError("Select original or annotated for size_mode")
     target_dpr = _number(target_dpr, "target_dpr", positive=True)
     if isinstance(concurrency, bool) or not isinstance(concurrency, int) or not 1 <= concurrency <= 16:
         raise ValueError("concurrency must be an integer between 1 and 16")
@@ -362,8 +386,13 @@ async def download_assets(
             digest = hashlib.sha256(asset_id.encode("utf-8")).hexdigest()
             base = {"asset_id": asset_id, "node_id": asset.get("node_id"), "kind": asset.get("kind")}
             metadata, cached = None, False
+            try:
+                target_size = _annotation_size(asset) if size_mode == "annotated" else None
+            except _AssetError as exc:
+                return False, {**base, "error": exc.code, "reason": str(exc)}
+            expected_size = dict(zip(("width", "height"), target_size)) if target_size else None
             previous = old_entries.get(asset_id)
-            if previous:
+            if previous and previous.get("size_mode", "original") == size_mode:
                 extension = previous.get("format")
                 expected = f"assets/{digest}.{extension}"
                 if extension in {*_RASTER_EXTENSIONS.values(), "svg"} and previous.get("relative_path") == expected:
@@ -373,7 +402,8 @@ async def download_assets(
                             inspected = await asyncio.to_thread(_inspect_asset, local.read_bytes())
                             if (inspected["sha256"] == previous.get("sha256")
                                     and inspected["actual_pixel_size"] == previous.get("actual_pixel_size")
-                                    and inspected["format"] == extension):
+                                    and inspected["format"] == extension
+                                    and (expected_size is None or inspected["actual_pixel_size"] == expected_size)):
                                 metadata, cached = inspected, True
                     except (OSError, ValueError):
                         pass
@@ -385,7 +415,11 @@ async def download_assets(
                 for attempt in range(3):
                     try:
                         data = await fetch(url)
+                        if target_size is not None:
+                            data = await asyncio.to_thread(_resize_to_annotation, data, target_size)
                         inspected = await asyncio.to_thread(_inspect_asset, data)
+                        if expected_size is not None and inspected["actual_pixel_size"] != expected_size:
+                            raise _AssetError("annotation_size_mismatch", "Output does not match the annotated slice size")
                         relative_path = f"assets/{digest}.{inspected['format']}"
                         await asyncio.to_thread(_atomic_write, output_dir / relative_path, data)
                         metadata = inspected
@@ -400,7 +434,8 @@ async def download_assets(
                 return False, {**base, "error": last_error.code, "reason": str(last_error)}
             return True, {**base, **metadata, "relative_path": f"assets/{digest}.{metadata['format']}",
                           **_density(metadata, asset.get("render_bounds"), target_dpr),
-                          "target_dpr": target_dpr, "cached": cached}
+                          "target_dpr": target_dpr, "cached": cached,
+                          **({"size_mode": size_mode} if target_size else {})}
 
     results = await asyncio.gather(*(one(asset) for asset in assets))
     successful = [result for ok, result in results if ok]

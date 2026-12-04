@@ -184,11 +184,14 @@ installed together without a filename collision. The manifest records
 `requested_preference`, `selected_variant_id`, `selected_format_hint`,
 `selected_source_field` and `selection_fallback` alongside the actual format.
 
-The source asset file is not resized or synthetically sharpened. `target_dpr` checks
-the decoded pixels against the source render bounds. A smaller source is marked
-`resolution_limited`; upscaling does not count as higher source quality. Density
-is relative to source bounds, so the coding agent must also consider its actual
-CSS render size. SVGs are reported as vectors without inventing pixel dimensions.
+Use `size_mode="annotated"` to export static PNG slices at exactly the width and
+height in `source_size`. The exporter preserves transparency and verifies the
+output dimensions before packaging. Invalid or missing annotation sizes fail
+per asset. The default `size_mode="original"` preserves source bytes.
+
+`target_dpr` checks the decoded output pixels against the source render bounds.
+Outputs below the requested density are marked `resolution_limited`. SVGs are
+reported as vectors without inventing pixel dimensions.
 
 The export manifest records actual MIME/format, dimensions, transparency bounds,
 hash, bytes, asset/node IDs, local relative filenames, and resolution limitations.

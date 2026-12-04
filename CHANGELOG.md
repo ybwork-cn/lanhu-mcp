@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- 切图导出支持 `size_mode="annotated"`，以设计稿标注宽高生成静态 PNG 并校验实际尺寸，适用于网页倍率导出和标注相差 1 像素的切图。
+
 ## [1.10.2] - 2026-11-30
 
 ### Fixed

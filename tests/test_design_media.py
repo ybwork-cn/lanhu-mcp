@@ -255,3 +255,38 @@ def test_duplicate_asset_ids_are_explicit_error(tmp_path):
         pytest.fail("Invalid request must be rejected before fetch")
     with pytest.raises(ValueError, match="unique"):
         asyncio.run(download_assets([asset(), asset()], tmp_path, fetch=fetch))
+
+
+@pytest.mark.parametrize(("original_size", "annotated_size"), [
+    ((214, 214), (160, 160)),
+    ((72, 94), (54, 70)),
+    ((243, 243), (182, 182)),
+])
+def test_annotated_export_matches_slice_size_and_keeps_transparency(tmp_path, original_size, annotated_size):
+    source = png(original_size, transparent=True)
+
+    async def fetch(_url):
+        return source
+
+    slice_asset = asset(kind="exported_asset", source_size=dict(zip(("width", "height"), annotated_size)))
+    result = asyncio.run(download_assets([slice_asset], tmp_path, fetch=fetch, size_mode="annotated"))
+    assert result["status"] == "complete"
+    item = result["assets"][0]
+    with Image.open(tmp_path / item["relative_path"]) as image:
+        assert image.size == annotated_size
+        assert image.getchannel("A").getextrema()[0] < 255
+    assert item["actual_pixel_size"] == slice_asset["source_size"]
+
+    original = asyncio.run(download_assets([slice_asset], tmp_path, fetch=fetch))
+    assert not original["assets"][0]["cached"]
+    assert (tmp_path / original["assets"][0]["relative_path"]).read_bytes() == source
+
+
+def test_annotated_export_reports_missing_slice_size(tmp_path):
+    async def fetch(_url):
+        pytest.fail("Missing annotation must be rejected before download")
+
+    result = asyncio.run(download_assets([asset(kind="exported_asset")], tmp_path,
+                                         fetch=fetch, size_mode="annotated"))
+    assert result["status"] == "failed"
+    assert result["failed"][0]["error"] == "invalid_annotation_size"

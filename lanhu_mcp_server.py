@@ -8975,18 +8975,20 @@ async def lanhu_inspect_design_region(
 async def lanhu_export_design_assets(
     snapshot_id: str, asset_ids: Optional[List[str]] = None,
     kind: str = "exported_asset", target_dpr: float = 2, format_preference: str = "original",
+    size_mode: str = "original",
 ) -> dict:
-    """Download original design assets, verify pixels/hash and deliver a portable ZIP + manifest.
+    """Download design assets, verify pixels/hash and deliver a portable ZIP + manifest.
 
     Prefer explicit asset_ids selected from visual context. Without IDs, kind defaults to
-    designer-exported assets; render_fallback/image_fill/all can be requested explicitly.
-    target_dpr checks source resolution; it never upscales or blindly assumes 2x is original.
+    designer-exported assets. size_mode='annotated' exports static PNG slices at exactly
+    source_size.width/height, including when the Web download differs by one pixel.
+    size_mode='original' preserves the source bytes. target_dpr reports resolution adequacy.
     format_preference: original, prefer_svg (explicit fallback when absent), or raster.
-    Read bundle_resource via MCP and run lanhu_design.install on the CLIENT to write assets
-    into its project. A server cache path is not a client path. Partial exports list failures.
+    Read bundle_resource via MCP and run lanhu_design.install on the CLIENT to install.
     """
     try:
-        return await get_design_service().export(snapshot_id, asset_ids, kind, target_dpr, format_preference)
+        return await get_design_service().export(snapshot_id, asset_ids, kind, target_dpr, format_preference,
+                                                 size_mode=size_mode)
     except Exception as exc:
         return _design_failure(exc)
 

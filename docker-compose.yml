@@ -5,6 +5,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: lanhu-mcp:latest
+    pull_policy: build
     container_name: lanhu_mcp_service
     restart: unless-stopped
     env_file:
